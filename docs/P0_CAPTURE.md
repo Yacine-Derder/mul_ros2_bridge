@@ -274,3 +274,5 @@ done
 ```
 
 The verifier compares each detected MR1 with its ROS session, serial generation, sequence, receive time and original text. It checks the entire file against the bridge's final byte, read and parsed counts, and the entire RF bracket against the firmware's emitted delta. The firmware delta measures USB CDC acceptance. Only the raw capture verifies laptop-retrievable host bytes. Treat a missing manifest, a failed check, or a reconnect as an incomplete recording and preserve the evidence.
+
+The [P1 link-reliability runbook](P1_LINK_RELIABILITY.md) uses the same bridge for optional USB traces and starts with a passive capture on the normal permanent services.

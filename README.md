@@ -70,7 +70,7 @@ Ranges default to reliable, volatile KEEP_LAST depth 100. Status is reliable/tra
 
 Parameters require restart; dynamic identity/transport changes are rejected. Raw-log files may exceed rotation target by one bounded read chunk. Timeouts do not force disconnect: a quiet radio remains connected and reports stale. Reporter mismatches warn but do not discard measurements. No synchronized ROS acquisition time or fabricated missing measurements are generated.
 
-For the six-robot study use the [120-second capture procedure](docs/P0_CAPTURE.md).
+For the six-robot study use the [P0 120-second capture procedure](docs/P0_CAPTURE.md) or the [P1 passive link-reliability runbook](docs/P1_LINK_RELIABILITY.md).
 
 ## Deployment and troubleshooting
 
