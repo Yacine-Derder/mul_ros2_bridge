@@ -2,9 +2,9 @@
 
 ```mermaid
 flowchart LR
-  USB[USB console bytes] --> Reader[Serial worker: read only]
+  USB[USB console bytes] --> Reader[Serial owner]
   Reader --> Framer[Bounded newline framer]
-  Reader --> Raw[Optional rotating raw chunk log]
+  Reader --> Raw[Optional raw chunk log]
   Framer --> Parser[Strict MR1 parser]
   Parser --> Queue[Bounded FIFO]
   Queue --> Adapter[rclpy timer]
@@ -14,9 +14,9 @@ flowchart LR
   Ranges --> PC[PC aggregation]
 ```
 
-Before each initial open or reconnect, the worker sets DTR=True and RTS=False on a closed pyserial handle. Bitcraze `src/f0/usbd_conf.c` derives `serialConnected` from USB CDC DTR, and `src/usbcomm.c` gates telemetry with `USBD_IsSerialConnected()`. DTR=False can therefore leave an open but stale connection receiving only startup output. RTS is unused; hardware/software flow control remains disabled. The same open function applies this handshake for every connection generation, independently of reference/follower identity, without transmitting serial commands.
+Before each initial open or reconnect, the worker sets DTR=True and RTS=False on a closed pyserial handle. Bitcraze `src/f0/usbd_conf.c` derives `serialConnected` from USB CDC DTR, and `src/usbcomm.c` gates telemetry with `USBD_IsSerialConnected()`. DTR=False can therefore leave an open but stale connection receiving only startup output. RTS is unused; hardware/software flow control remains disabled. The same open function applies this handshake for every connection generation, independently of reference/follower identity, before any explicitly requested console command.
 
-The worker owns the serial handle and raw logger, requests 100 ms reads of at most 4096 bytes, and never calls serial write. A finite line buffer discards an oversized line through its next newline and resumes. Incomplete lines persist across read timeouts, but are cleared on disconnect so different capture generations cannot form one record. Parser errors and unrelated lines increment separate counters. Optional raw logging preserves all incoming bytes including corruption, startup output, partial lines and diagnostic records. Unknown MR1 fields/versions are rejected with a malformed counter rather than silently assigned new semantics.
+The worker owns the serial handle and raw logger, requests 100 ms reads of at most 4096 bytes, and opens read-only by policy unless a private local control socket was explicitly configured. With that socket, the worker serializes allowlisted console commands and correlates the expected firmware reply while continuing to capture and publish. Commands are never replayed on a reconnect. A finite line buffer discards an oversized line through its next newline and resumes. Incomplete lines persist across read timeouts, but are cleared on disconnect so different capture generations cannot form one record. Parser errors and unrelated lines increment separate counters. Optional raw logging preserves all incoming bytes including corruption, startup output, partial lines and diagnostic records. Unknown MR1 fields/versions are rejected with a malformed counter rather than silently assigned new semantics.
 
 Successful and failed AA/FF records enter a FIFO. On full FIFO the newest record is dropped and the counter increases; the parsed sequence still increases so downstream gaps are detectable. Overflow is the only intentional valid-record loss in application code. QoS history is independently bounded. No roles or expected reporting rates are assumed. Retry uses exponential, interruptible delay; successful bytes reset backoff. Every successful connection increments a generation. Shutdown wakes retry waits, joins the reader, closes serial/logs and drains up to one configured batch. Pending messages at termination and unmatched DDS discovery delivery are not guaranteed. This is a live telemetry bridge, not a lossless persistent broker.
 
@@ -34,6 +34,6 @@ Successful and failed AA/FF records enter a FIFO. On full FIFO the newest record
 
 `ConnectionStatus` gives host wall stamp/session, generation/device/baud, connection/stale flags, last connection error, traffic/error/overflow/disconnect/reporter counters and monotonic ages. Age -1 means none in this connection. Connected means open descriptor, not confirmed RF activity. Measurement count is parsed count, not DDS acknowledgement. Failures count as parsed measurements. Disconnect counter also increments when the open connection closes during orderly shutdown.
 
-Per-host `diagnostic_msgs/DiagnosticArray` reports ERROR disconnected, WARN stale or cumulative malformed/oversized/overflow/reporter mismatch, OK otherwise. Error counters are cumulative for the process. Logging is limited to health transitions; per-line parse failures are counters, avoiding console floods. Raw-log write/rotation errors disable only that optional sink, increment `raw_log_errors` and preserve `raw_log_error`; serial parsing and ROS publication continue. Original firmware LOG/SL1/AA1 text remains in optional raw logs, without invented typed measurement meanings.
+Per-host `diagnostic_msgs/DiagnosticArray` reports ERROR disconnected, WARN stale or cumulative malformed/oversized/overflow/reporter mismatch, OK otherwise. Error counters are cumulative for the process. Logging is limited to health transitions; per-line parse failures are counters, avoiding console floods. Raw-log write/rotation errors disable only that optional sink, increment `raw_log_errors` and preserve `raw_log_error`; serial parsing and ROS publication continue. Original firmware LOG/SL1/AA1 text remains in optional raw logs. Unrotated logs include per-read offsets and a final bridge manifest, so missing file prefixes, tails and interior chunks can be detected after retrieval.
 
 The launch uses a per-ALR YAML and namespace `/uwb/alr_ID`; no identity or geometry is inferred from reference position. All four hosts can run the exact same installed package and default parser. Future PC work must partition sessions/epochs/plans and retain asynchronous endpoint reports before geometry/localization.

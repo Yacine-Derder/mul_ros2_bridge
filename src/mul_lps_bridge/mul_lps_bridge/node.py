@@ -9,12 +9,13 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from rcl_interfaces.msg import SetParametersResult
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from mul_interfaces.msg import RangeMeasurement, ConnectionStatus
+from .control import Console
 from .transport import SerialWorker
 
 DEFAULTS = dict(alr_id=132, serial_device='', baud_rate=115200, qos_depth=100,
                 qos_reliability='reliable', queue_size=1024, line_limit=512,
                 reconnect_min=0.5, reconnect_max=10.0, stale_timeout=10.0,
-                raw_log='', raw_log_bytes=5000000, raw_log_backups=3,
+                raw_log='', raw_log_bytes=0, raw_log_backups=3, control_socket='',
                 publish_batch=100)
 
 
@@ -64,7 +65,16 @@ class Bridge(Node):
         self.baud = p['baud_rate']
         self.last_health = None
         self.started = time.monotonic()
-        self.worker.start()
+        self.console = None
+        try:
+            if p['control_socket']:
+                self.console = Console(p['control_socket'],self.worker.command)
+            self.worker.start()
+        except Exception:
+            self.stop_io()
+            raise
+        if p['raw_log']:
+            self.get_logger().info(f"Raw USB log {p['raw_log']} (raw_log_bytes={p['raw_log_bytes']}, session={self.session})")
         self.steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
         self.create_timer(0.01,self.drain,clock=self.steady_clock)
         self.create_timer(1.0,self.publish_status,clock=self.steady_clock)
@@ -118,9 +128,17 @@ class Bridge(Node):
             self.get_logger().info(d.message)
             self.last_health = health
 
+    def stop_io(self):
+        try:
+            self.worker.stop()
+        finally:
+            if self.console:
+                self.console.close()
+                self.console = None
+
     def destroy_node(self):
         if hasattr(self,'worker'):
-            self.worker.stop()
+            self.stop_io()
             self.drain()
             self.publish_status()
         return super().destroy_node()
@@ -140,6 +158,6 @@ def main(args=None):
             if rclpy.ok():
                 node.destroy_node()
             else:
-                node.worker.stop()
+                node.stop_io()
                 Node.destroy_node(node)
         rclpy.try_shutdown()

@@ -1,15 +1,17 @@
-"""Bounded serial worker. No firmware writes, probing commands or RF actions."""
+"""Bounded serial worker with optional local firmware commands."""
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import glob
 import json
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 import queue
 import threading
 import time
 import uuid
 import serial
+from .control import Command, PAGES, TIMEOUT
 from .parser import parse
 
 
@@ -85,6 +87,9 @@ class Stats:
     queue_dropped: int = 0
     disconnects: int = 0
     reporter_mismatches: int = 0
+    chunks_received: int = 0
+    raw_log_chunks: int = 0
+    raw_log_payload_bytes: int = 0
     raw_log_errors: int = 0
     raw_log_error: str = ''
     last_byte: float = 0.0
@@ -94,7 +99,7 @@ class Stats:
 class SerialWorker:
     def __init__(self, host_id, device='', baud=115200, queue_size=1024,
                  line_limit=512, reconnect_min=0.5, reconnect_max=10.0,
-                 raw_log='', raw_log_bytes=5000000, raw_log_backups=3,
+                 raw_log='', raw_log_bytes=0, raw_log_backups=3,
                  factory=open_serial, selector=select_device, capture_session=None):
         if not 0 <= host_id <= 254 or baud <= 0 or queue_size < 1 or reconnect_min <= 0 or reconnect_max < reconnect_min:
             raise ValueError('invalid worker configuration')
@@ -111,12 +116,18 @@ class SerialWorker:
         self.stop_event = threading.Event()
         self.thread = None
         self.raw_logger = None
+        self.final_path = None
+        self.commands = queue.Queue(maxsize=1)
         if raw_log:
             path = Path(raw_log).expanduser()
             path.parent.mkdir(parents=True, exist_ok=True)
             self.raw_logger = logging.Logger('mul_raw')
             # A finite capture uses a new file and keeps every chunk until shutdown.
             mode = 'x' if raw_log_bytes == 0 else 'a'
+            if raw_log_bytes == 0:
+                self.final_path = path.with_name(path.name+'.final.json')
+                if self.final_path.exists():
+                    raise FileExistsError(self.final_path)
             handler = RawLogHandler(path, mode=mode, maxBytes=raw_log_bytes, backupCount=raw_log_backups)
             handler.setFormatter(logging.Formatter('%(message)s'))
             self.raw_logger.addHandler(handler)
@@ -132,6 +143,8 @@ class SerialWorker:
         self.thread.start()
 
     def stop(self):
+        if self.stop_event.is_set():
+            return
         self.stop_event.set()
         if self.thread:
             self.thread.join(timeout=3)
@@ -139,12 +152,68 @@ class SerialWorker:
                 raise RuntimeError('serial worker did not stop')
         if self.raw_logger:
             for h in self.raw_logger.handlers:
-                h.close()
+                try:
+                    h.flush()
+                    if self.final_path:
+                        # One sync at finalization avoids blocking the serial reader per chunk.
+                        os.fsync(h.stream.fileno())
+                except OSError as exc:
+                    self._raw_error(exc)
+                finally:
+                    try:
+                        h.close()
+                    except OSError as exc:
+                        self._raw_error(exc)
+        if self.final_path:
+            with self.final_path.open('x') as stream:
+                json.dump(dict(capture_session=self.capture_session, host_id=self.host_id,
+                               **self.snapshot()),stream,indent=2)
+                stream.write('\n')
+
+    def command(self, text):
+        if text not in PAGES:
+            raise ValueError('command is outside the firmware console allowlist')
+        with self.lock:
+            if not self.stats.connected or self.stop_event.is_set():
+                raise ValueError('serial is disconnected')
+            request = Command(text,self.stats.generation)
+            try:
+                self.commands.put_nowait(request)
+            except queue.Full as exc:
+                raise ValueError('serial command already waiting') from exc
+        if not request.done.wait(TIMEOUT+.5):
+            raise ValueError('firmware response timed out; verify state before retrying')
+        if request.error:
+            raise ValueError(request.error)
+        return request.lines
+
+    def _next_command(self, port, generation):
+        try:
+            request = self.commands.get_nowait()
+        except queue.Empty:
+            return None
+        if request.generation != generation or time.monotonic() >= request.deadline:
+            request.fail('command expired or serial connection changed before write')
+            return None
+        try:
+            data = (request.text+'\r\n').encode('ascii')
+            if port.write(data) != len(data):
+                request.fail('short serial write; verify firmware state')
+                return None
+        except (OSError, serial.SerialException) as exc:
+            request.fail(f'serial command write failed: {exc}')
+            raise
+        return request
+
+    def _raw_error(self, exc):
+        with self.lock:
+            self.stats.raw_log_errors += 1
+            self.stats.raw_log_error = str(exc)
 
     def _run(self):
         delay = self.reconnect_min
         while not self.stop_event.is_set():
-            port = None
+            port = pending = None
             framer = Framer(self.line_limit)  # never combine lines across reconnects
             try:
                 device = self.selector(self.device)
@@ -157,19 +226,28 @@ class SerialWorker:
                     self.stats.last_byte = self.stats.last_measurement = 0.0
                     generation = self.stats.generation
                 while not self.stop_event.is_set():
+                    if pending and (pending.done.is_set() or time.monotonic() >= pending.deadline):
+                        if not pending.done.is_set():
+                            pending.fail('firmware response timed out; verify state before retrying')
+                        pending = None
+                    if pending is None:
+                        pending = self._next_command(port,generation)
                     data = port.read(4096)
                     if not data:
                         continue
                     delay = self.reconnect_min
                     received_ns, mono = time.time_ns(), time.monotonic()
                     if self.raw_logger:
-                        # Hex preserves arbitrary bytes, partial lines, and corruption.
+                        # Index every read before parsing, including binary and partial lines.
                         try:
-                            self.raw_logger.info(json.dumps(dict(capture_session=self.capture_session, received_ns=received_ns, generation=generation, data_hex=data.hex())))
-                        except OSError as exc:
+                            self.raw_logger.info(json.dumps(dict(capture_session=self.capture_session, received_ns=received_ns, generation=generation,
+                                chunk_sequence=self.stats.chunks_received+1, byte_offset=self.stats.bytes_received,
+                                data_hex=data.hex())))
                             with self.lock:
-                                self.stats.raw_log_errors += 1
-                                self.stats.raw_log_error = str(exc)
+                                self.stats.raw_log_chunks += 1
+                                self.stats.raw_log_payload_bytes += len(data)
+                        except OSError as exc:
+                            self._raw_error(exc)
                             for handler in self.raw_logger.handlers:
                                 try:
                                     handler.close()
@@ -179,11 +257,14 @@ class SerialWorker:
                     lines = framer.feed(data)
                     with self.lock:
                         self.stats.bytes_received += len(data)
+                        self.stats.chunks_received += 1
                         self.stats.last_byte = mono
                         self.stats.lines_received += len(lines)
                         self.stats.oversized += framer.oversized
                         framer.oversized = 0
                     for line in lines:
+                        if pending and not pending.done.is_set():
+                            pending.receive(line)
                         try:
                             measurement = parse(line)
                         except ValueError:
@@ -207,6 +288,8 @@ class SerialWorker:
                 with self.lock:
                     self.stats.error = f'{type(exc).__name__}: {exc}'
             finally:
+                if pending and not pending.done.is_set():
+                    pending.fail('serial connection ended during command; verify firmware state')
                 if port is not None:
                     try:
                         port.close()
@@ -216,6 +299,10 @@ class SerialWorker:
                     if self.stats.connected:
                         self.stats.disconnects += 1
                     self.stats.connected = False
+                    try:
+                        self.commands.get_nowait().fail('serial connection ended before command write')
+                    except queue.Empty:
+                        pass
             if self.stop_event.wait(delay):
                 break
             delay = min(self.reconnect_max, delay * 2)

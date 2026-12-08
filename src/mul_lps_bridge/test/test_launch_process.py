@@ -14,7 +14,7 @@ from test_tooling import ROOT
 
 
 @pytest.mark.parametrize('alr',range(132,136))
-@pytest.mark.parametrize('capture',[False,True])
+@pytest.mark.parametrize('capture',[False,True,'explicit'])
 def test_installed_launch_process(alr,capture,tmp_path):
     master,slave=pty.openpty()
     process=None
@@ -29,7 +29,9 @@ def test_installed_launch_process(alr,capture,tmp_path):
             command=[str(ROOT/'scripts/run_bridge.sh')]
             if capture:
                 command=['ros2','launch','mul_lps_bridge','bridge.launch.py',f'alr_id:={alr}',
-                         f'serial_device:={os.ttyname(slave)}',f'raw_log:={raw}','raw_log_bytes:=0']
+                         f'serial_device:={os.ttyname(slave)}',f'raw_log:={raw}']
+                if capture == 'explicit':
+                    command.append('raw_log_bytes:=0')
             process=subprocess.Popen(command,
                 env=dict(os.environ, ALR_ID=str(alr), SERIAL_DEVICE=os.ttyname(slave)),
                 stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -50,7 +52,11 @@ def test_installed_launch_process(alr,capture,tmp_path):
                 chunks=[json.loads(line) for line in raw.read_text().splitlines()]
                 assert chunks and {chunk['generation'] for chunk in chunks}=={1}
                 assert (GOOD+'\n').encode() in b''.join(bytes.fromhex(chunk['data_hex']) for chunk in chunks)
-                assert not list(tmp_path.glob('raw.jsonl.*'))
+                assert not list(tmp_path.glob('raw.jsonl.[0-9]*'))
+                stats=json.loads((tmp_path/'raw.jsonl.final.json').read_text())
+                payload=b''.join(bytes.fromhex(row['data_hex']) for row in chunks)
+                assert stats['raw_log_payload_bytes']==stats['bytes_received']==len(payload)
+                assert 'raw_log_bytes=0' in (tmp_path/'launch.log').read_text()
         finally:
             if process and process.poll() is None:
                 os.killpg(process.pid,signal.SIGKILL)

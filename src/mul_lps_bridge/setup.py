@@ -6,5 +6,5 @@ setup(name='mul_lps_bridge', version='0.1.0', packages=['mul_lps_bridge'],
  ('share/mul_lps_bridge/config',glob('config/*.yaml'))],
  tests_require=['pytest'], install_requires=['setuptools'], zip_safe=True,
  maintainer='MUL maintainers', maintainer_email='80880227+Yacine-Derder@users.noreply.github.com',
- description='Read-only MUL bridge', license='Apache-2.0',
- entry_points={'console_scripts':['bridge = mul_lps_bridge.node:main']})
+ description='MUL ranging telemetry bridge', license='Apache-2.0',
+ entry_points={'console_scripts':['bridge = mul_lps_bridge.node:main', 'console = mul_lps_bridge.control:main']})

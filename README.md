@@ -1,6 +1,6 @@
 # MUL ROS 2 bridge
 
-Standalone ROS 2 Jazzy workspace for ALRs 132–135 on Ubuntu 24.04. One read-only Python bridge handles reference and follower radios, AA and FF, and preserves endpoint reports and failures for PC aggregation. It does no deduplication, range filtering, geometry estimation, clock synchronization, firmware configuration or serial command transmission.
+Standalone ROS 2 Jazzy workspace for ALRs 132–135 on Ubuntu 24.04. One Python serial bridge handles reference and follower radios, AA and FF, and preserves endpoint reports and failures for PC aggregation. It does no deduplication, range filtering, geometry estimation, or clock synchronization. The normal bridge is read-only. Supervised captures can explicitly enable a private, host-local console.
 
 Private repository: https://github.com/Yacine-Derder/mul_ros2_bridge . Firmware contract is pinned in [PROTOCOL.md](docs/PROTOCOL.md); actual installed firmware version remains a hardware check.
 
@@ -64,10 +64,13 @@ Ranges default to reliable, volatile KEEP_LAST depth 100. Status is reliable/tra
 | line_limit | 512 | Byte bound for all console lines; MR1 independently capped at 128 including CRLF |
 | reconnect_min / reconnect_max | 0.5 / 10.0 | Interruptible exponential retry seconds |
 | stale_timeout | 10.0 | Warning after no validly parsed MR1; failed MR1 also counts as traffic |
-| raw_log | empty | Optional rotating JSONL chunk log; byte-exact hex, wall receive ns, session and connection generation |
-| raw_log_bytes / raw_log_backups | 5000000 / 3 | Active-file rotation target and archive count. For a supervised finite capture use `raw_log:=/new/path.jsonl raw_log_bytes:=0` to create the file exclusively and disable rotation. |
+| raw_log | empty | Optional byte-exact JSONL with a read sequence, byte offset, receive ns, session and connection generation |
+| raw_log_bytes / raw_log_backups | 0 / 3 | Default is an exclusive, unrotated capture. Set a positive cap only when intentional rotation is needed. |
+| control_socket | empty | Optional Unix socket in a private directory owned by the bridge user. Accepts allowlisted P0 study commands through the same serial connection. |
 
 Parameters require restart; dynamic identity/transport changes are rejected. Raw-log files may exceed rotation target by one bounded read chunk. Timeouts do not force disconnect: a quiet radio remains connected and reports stale. Reporter mismatches warn but do not discard measurements. No synchronized ROS acquisition time or fabricated missing measurements are generated.
+
+For the six-robot study use the [120-second capture procedure](docs/P0_CAPTURE.md).
 
 ## Deployment and troubleshooting
 

@@ -14,7 +14,7 @@ def configure(context):
         raise ValueError('alr_id must be 132..135')
     config = value('config') or str(Path(get_package_share_directory('mul_lps_bridge'))/'config'/f'alr_{alr}.yaml')
     overrides = {'alr_id':alr}
-    for key in ('serial_device','raw_log'):
+    for key in ('serial_device','raw_log','control_socket'):
         if value(key):
             overrides[key] = value(key)
     for key in ('baud_rate','raw_log_bytes'):
@@ -26,5 +26,5 @@ def configure(context):
 
 
 def generate_launch_description():
-    defaults = dict(alr_id='132',config='',serial_device='',baud_rate='',namespace='',raw_log='',raw_log_bytes='')
+    defaults = dict(alr_id='132',config='',serial_device='',baud_rate='',namespace='',raw_log='',raw_log_bytes='',control_socket='')
     return LaunchDescription([DeclareLaunchArgument(k,default_value=v) for k,v in defaults.items()]+[OpaqueFunction(function=configure)])

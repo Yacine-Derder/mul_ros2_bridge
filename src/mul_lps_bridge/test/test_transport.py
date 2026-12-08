@@ -239,7 +239,7 @@ def test_finite_capture_keeps_all_records_and_refuses_existing_path(tmp_path):
     finally:
         worker.stop()
     assert [line.split()[0] for line in path.read_text().splitlines()] == [f'{i:03d}' for i in range(32)]
-    assert list(tmp_path.iterdir()) == [path]
+    assert set(tmp_path.iterdir()) == {path, tmp_path/'raw.jsonl.final.json'}
 
 
 def test_queue_recovers_after_overflow_and_epochs_roll_over():
