@@ -65,7 +65,7 @@ Ranges default to reliable, volatile KEEP_LAST depth 100. Status is reliable/tra
 | reconnect_min / reconnect_max | 0.5 / 10.0 | Interruptible exponential retry seconds |
 | stale_timeout | 10.0 | Warning after no validly parsed MR1; failed MR1 also counts as traffic |
 | raw_log | empty | Optional rotating JSONL chunk log; byte-exact hex, wall receive ns, session and connection generation |
-| raw_log_bytes / raw_log_backups | 5000000 / 3 | Active-file rotation target and archive count |
+| raw_log_bytes / raw_log_backups | 5000000 / 3 | Active-file rotation target and archive count. For a supervised finite capture use `raw_log:=/new/path.jsonl raw_log_bytes:=0` to create the file exclusively and disable rotation. |
 
 Parameters require restart; dynamic identity/transport changes are rejected. Raw-log files may exceed rotation target by one bounded read chunk. Timeouts do not force disconnect: a quiet radio remains connected and reports stale. Reporter mismatches warn but do not discard measurements. No synchronized ROS acquisition time or fabricated missing measurements are generated.
 

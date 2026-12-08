@@ -98,8 +98,8 @@ class SerialWorker:
                  factory=open_serial, selector=select_device, capture_session=None):
         if not 0 <= host_id <= 254 or baud <= 0 or queue_size < 1 or reconnect_min <= 0 or reconnect_max < reconnect_min:
             raise ValueError('invalid worker configuration')
-        if raw_log_bytes < 1024 or raw_log_backups < 1:
-            raise ValueError('raw log must have bounded rotation')
+        if (raw_log_bytes != 0 and raw_log_bytes < 1024) or raw_log_backups < 1:
+            raise ValueError('raw_log_bytes must be 0 or >=1024, and raw_log_backups must be >=1')
         self.host_id, self.device, self.baud = host_id, device, baud
         self.capture_session = capture_session or str(uuid.uuid4())
         self.queue = queue.Queue(maxsize=queue_size)
@@ -115,7 +115,9 @@ class SerialWorker:
             path = Path(raw_log).expanduser()
             path.parent.mkdir(parents=True, exist_ok=True)
             self.raw_logger = logging.Logger('mul_raw')
-            handler = RawLogHandler(path, maxBytes=raw_log_bytes, backupCount=raw_log_backups)
+            # A finite capture uses a new file and keeps every chunk until shutdown.
+            mode = 'x' if raw_log_bytes == 0 else 'a'
+            handler = RawLogHandler(path, mode=mode, maxBytes=raw_log_bytes, backupCount=raw_log_backups)
             handler.setFormatter(logging.Formatter('%(message)s'))
             self.raw_logger.addHandler(handler)
 

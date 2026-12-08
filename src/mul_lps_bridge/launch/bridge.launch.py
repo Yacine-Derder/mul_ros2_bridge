@@ -17,13 +17,14 @@ def configure(context):
     for key in ('serial_device','raw_log'):
         if value(key):
             overrides[key] = value(key)
-    if value('baud_rate'):
-        overrides['baud_rate'] = int(value('baud_rate'))
+    for key in ('baud_rate','raw_log_bytes'):
+        if value(key):
+            overrides[key] = int(value(key))
     namespace = value('namespace') or f'/uwb/alr_{alr}'
     return [Node(package='mul_lps_bridge',executable='bridge',namespace=namespace,
                  parameters=[config,overrides],output='screen')]
 
 
 def generate_launch_description():
-    defaults = dict(alr_id='132',config='',serial_device='',baud_rate='',namespace='',raw_log='')
+    defaults = dict(alr_id='132',config='',serial_device='',baud_rate='',namespace='',raw_log='',raw_log_bytes='')
     return LaunchDescription([DeclareLaunchArgument(k,default_value=v) for k,v in defaults.items()]+[OpaqueFunction(function=configure)])

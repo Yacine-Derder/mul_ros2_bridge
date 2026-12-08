@@ -94,7 +94,7 @@ def test_launch_config(alr):
     spec.loader.exec_module(module)
     ctx=LaunchContext()
     ctx.launch_configurations.update(dict(alr_id=str(alr),config='',serial_device='/dev/pts/example',
-        baud_rate='115200',namespace='',raw_log=''))
+        baud_rate='115200',namespace='',raw_log='',raw_log_bytes=''))
     actions=module.configure(ctx)
     assert len(actions)==1 and actions[0].node_executable=='bridge'
     assert module.generate_launch_description()

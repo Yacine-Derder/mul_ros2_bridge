@@ -1,4 +1,5 @@
 """Execute installed launch/entry point using Linux pseudo-terminals only."""
+import json
 import os
 import pty
 import signal
@@ -13,7 +14,8 @@ from test_tooling import ROOT
 
 
 @pytest.mark.parametrize('alr',range(132,136))
-def test_installed_launch_process(alr,tmp_path):
+@pytest.mark.parametrize('capture',[False,True])
+def test_installed_launch_process(alr,capture,tmp_path):
     master,slave=pty.openpty()
     process=None
     node=None
@@ -23,7 +25,12 @@ def test_installed_launch_process(alr,tmp_path):
             node=rclpy.create_node(f'offline_launch_observer_{alr}')
             received=[]
             node.create_subscription(RangeMeasurement,f'/uwb/alr_{alr}/ranges',received.append,10)
-            process=subprocess.Popen([str(ROOT/'scripts/run_bridge.sh')],
+            raw=tmp_path/'raw.jsonl'
+            command=[str(ROOT/'scripts/run_bridge.sh')]
+            if capture:
+                command=['ros2','launch','mul_lps_bridge','bridge.launch.py',f'alr_id:={alr}',
+                         f'serial_device:={os.ttyname(slave)}',f'raw_log:={raw}','raw_log_bytes:=0']
+            process=subprocess.Popen(command,
                 env=dict(os.environ, ALR_ID=str(alr), SERIAL_DEVICE=os.ttyname(slave)),
                 stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             # Allow discovery, repeatedly feed synthetic traffic, then validate it.
@@ -39,6 +46,11 @@ def test_installed_launch_process(alr,tmp_path):
             process.wait(timeout=5)
             assert process.returncode==0, (tmp_path/'launch.log').read_text()
             assert 'process has died' not in (tmp_path/'launch.log').read_text()
+            if capture:
+                chunks=[json.loads(line) for line in raw.read_text().splitlines()]
+                assert chunks and {chunk['generation'] for chunk in chunks}=={1}
+                assert (GOOD+'\n').encode() in b''.join(bytes.fromhex(chunk['data_hex']) for chunk in chunks)
+                assert not list(tmp_path.glob('raw.jsonl.*'))
         finally:
             if process and process.poll() is None:
                 os.killpg(process.pid,signal.SIGKILL)

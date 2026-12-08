@@ -210,7 +210,7 @@ def test_config_validation(kwargs):
 
 def test_raw_log_disk_error_does_not_interrupt_measurements(tmp_path):
     master,slave=pty.openpty()
-    worker=SerialWorker(132,os.ttyname(slave),raw_log=str(tmp_path/'raw.log'))
+    worker=SerialWorker(132,os.ttyname(slave),raw_log=str(tmp_path/'raw.log'),raw_log_bytes=0)
     def disk_full(record):
         raise OSError('disk full')
     worker.raw_logger.handlers[0].emit=disk_full
@@ -226,6 +226,20 @@ def test_raw_log_disk_error_does_not_interrupt_measurements(tmp_path):
         worker.stop()
         os.close(master)
         os.close(slave)
+
+
+def test_finite_capture_keeps_all_records_and_refuses_existing_path(tmp_path):
+    path = tmp_path/'raw.jsonl'
+    worker = SerialWorker(132, raw_log=str(path), raw_log_bytes=0)
+    try:
+        for i in range(32):
+            worker.raw_logger.info(f'{i:03d} ' + 'abcd'*1024)
+        with pytest.raises(FileExistsError):
+            SerialWorker(132, raw_log=str(path), raw_log_bytes=0)
+    finally:
+        worker.stop()
+    assert [line.split()[0] for line in path.read_text().splitlines()] == [f'{i:03d}' for i in range(32)]
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_queue_recovers_after_overflow_and_epochs_roll_over():
